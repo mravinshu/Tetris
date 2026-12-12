@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HTML Tetris + Gamepad</title>
+  <style>
+    body {
+      background: #121212;
+      color: #fff;
+      font-family: system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      margin: 0;
+    }
+    canvas {
+      border: 2px solid #444;
+      background: #000;
+    }
+    #status {
+      margin: 10px 0;
+      padding: 6px 12px;
+      background: #222;
+      border-radius: 6px;
+      font-size: 14px;
+      color: #4ade80;
+    }
+    .controls {
+      margin-top: 10px;
+      font-size: 13px;
+      color: #aaa;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="status">Press any button on your Redgear controller to connect...</div>
+  <canvas id="tetris" width="240" height="400"></canvas>
+  <div class="controls">
+    <strong>Gamepad:</strong> D-Pad / Left Stick (Move & Soft Drop) | A / B (Rotate) | X / Up (Hard Drop)<br>
+    <strong>Keyboard:</strong> Arrow Keys + Up (Rotate) + Space (Hard Drop)
+  </div>
+
+  <script>
+    const canvas = document.getElementById('tetris');
+    const ctx = canvas.getContext('2d');
+    const statusEl = document.getElementById('status');
+    ctx.scale(20, 20);
+
+    const colors = [null, '#FF0D72', '#0DC2FF', '#0DFF72', '#F538FF', '#FF8E0D', '#FFE138', '#3877FF'];
+    const arena = Array.from({ length: 20 }, () => Array(12).fill(0));
+    const player = { pos: { x: 0, y: 0 }, matrix: null, score: 0 };
+
+    function createPiece(type) {
+      if (type === 'T') return [[0, 0, 0], [1, 1, 1], [0, 1, 0]];
+      if (type === 'O') return [[2, 2], [2, 2]];
+      if (type === 'L') return [[0, 3, 0], [0, 3, 0], [0, 3, 3]];
+      if (type === 'J') return [[0, 4, 0], [0, 4, 0], [4, 4, 0]];
+      if (type === 'I') return [[0, 5, 0, 0], [0, 5, 0, 0], [0, 5, 0, 0], [0, 5, 0, 0]];
+      if (type === 'S') return [[0, 6, 6], [6, 6, 0], [0, 0, 0]];
+      if (type === 'Z') return [[7, 7, 0], [0, 7, 7], [0, 0, 0]];
+    }
+
+    function drawMatrix(matrix, offset) {
+      matrix.forEach((row, y) => {
+        row.forEach((val, x) => {
+          if (val !== 0) {
+            ctx.fillStyle = colors[val];
+            ctx.fillRect(x + offset.x, y + offset.y, 1, 1);
+          }
+        });
+      });
+    }
+
+    function draw() {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      drawMatrix(arena, { x: 0, y: 0 });
+      drawMatrix(player.matrix, player.pos);
+    }
+
+    function collide(arena, player) {
+      const [m, o] = [player.matrix, player.pos];
+      for (let y = 0; y < m.length; ++y) {
+        for (let x = 0; x < m[y].length; ++x) {
+          if (m[y][x] !== 0 && (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    function merge(arena, player) {
+      player.matrix.forEach((row, y) => {
+        row.forEach((val, x) => {
+          if (val !== 0) arena[y + player.pos.y][x + player.pos.x] = val;
+        });
+      });
+    }
+
+    function arenaSweep() {
+      outer: for (let y = arena.length - 1; y > 0; --y) {
+        for (let x = 0; x < arena[y].length; ++x) {
+          if (arena[y][x] === 0) continue outer;
+        }
+        const row = arena.splice(y, 1)[0].fill(0);
+        arena.unshift(row);
+        ++y;
+      }
+    }
+
+    function playerReset() {
+      const pieces = 'ILJOTSZ';
+      player.matrix = createPiece(pieces[(pieces.length * Math.random()) | 0]);
+      player.pos.y = 0;
+      player.pos.x = ((arena[0].length / 2) | 0) - ((player.matrix[0].length / 2) | 0);
+      if (collide(arena, player)) {
+        arena.forEach(row => row.fill(0));
+      }
+    }
+
+    function playerDrop() {
+      player.pos.y++;
+      if (collide(arena, player)) {
+        player.pos.y--;
+        merge(arena, player);
+        playerReset();
+        arenaSweep();
+      }
+      dropCounter = 0;
+    }
+
+    function hardDrop() {
+      while (!collide(arena, player)) {
+        player.pos.y++;
+      }
+      player.pos.y--;
+      merge(arena, player);
+      playerReset();
+      arenaSweep();
+      dropCounter = 0;
+    }
+
+    function playerMove(dir) {
+      player.pos.x += dir;
+      if (collide(arena, player)) player.pos.x -= dir;
+    }
+
+    function rotate(matrix, dir) {
+      for (let y = 0; y < matrix.length; ++y) {
+        for (let x = 0; x < y; ++x) {
+          [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+        }
+      }
+      if (dir > 0) matrix.forEach(row => row.reverse());
+      else matrix.reverse();
+    }
+
+    function playerRotate(dir) {
+      const pos = player.pos.x;
+      let offset = 1;
+      rotate(player.matrix, dir);
+      while (collide(arena, player)) {
+        player.pos.x += offset;
+        offset = -(offset + (offset > 0 ? 1 : -1));
+        if (offset > player.matrix[0].length) {
+          rotate(player.matrix, -dir);
+          player.pos.x = pos;
+          return;
+        }
+      }
+    }
+
+    // --- Redgear Gamepad Handling ---
+    let moveCooldown = 0;
+    let prevButtons = [];
+
+    window.addEventListener('gamepadconnected', (e) => {
+      statusEl.textContent = `Connected: ${e.gamepad.id}`;
+    });
+
+    window.addEventListener('gamepaddisconnected', () => {
+      statusEl.textContent = 'Controller disconnected. Press a button to reconnect.';
+    });
+
+    function handleGamepad(deltaTime) {
+      const gamepads = navigator.getGamepads();
+      const gp = gamepads[0];
+      if (!gp) return;
+
+      moveCooldown -= deltaTime;
+
+      const left = gp.buttons[14]?.pressed || gp.axes[0] < -0.5;
+      const right = gp.buttons[15]?.pressed || gp.axes[0] > 0.5;
+      const down = gp.buttons[13]?.pressed || gp.axes[1] > 0.5;
+
+      if (moveCooldown <= 0) {
+        if (left) { playerMove(-1); moveCooldown = 110; }
+        else if (right) { playerMove(1); moveCooldown = 110; }
+        else if (down) { playerDrop(); moveCooldown = 60; }
+      }
+
+      // Single-press triggers for rotation and hard drop
+      const justPressed = (idx) => gp.buttons[idx]?.pressed && !prevButtons[idx];
+
+      if (justPressed(0)) playerRotate(1);  // A button: Rotate CW
+      if (justPressed(1)) playerRotate(-1); // B button: Rotate CCW
+      if (justPressed(2) || justPressed(12)) hardDrop(); // X button or D-Pad Up: Hard Drop
+
+      prevButtons = gp.buttons.map(b => b.pressed);
+    }
+
+    // --- Keyboard Fallback ---
+    document.addEventListener('keydown', event => {
+      if (event.key === 'ArrowLeft') playerMove(-1);
+      else if (event.key === 'ArrowRight') playerMove(1);
+      else if (event.key === 'ArrowDown') playerDrop();
+      else if (event.key === 'ArrowUp') playerRotate(1);
+      else if (event.key === ' ') hardDrop();
+    });
+
+    let dropCounter = 0;
+    let lastTime = 0;
+
+    function update(time = 0) {
+      const deltaTime = time - lastTime;
+      lastTime = time;
+
+      handleGamepad(deltaTime);
+
+      dropCounter += deltaTime;
+      if (dropCounter > 800) playerDrop();
+
+      draw();
+      requestAnimationFrame(update);
+    }
+
+    playerReset();
+    update();
+  </script>
+</body>
+</html>
